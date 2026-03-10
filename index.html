@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Sound Garden</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- ml5 is included so a real sound classifier can be layered in later. -->
+  <script src="https://unpkg.com/ml5@latest/dist/ml5.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Landing Screen -->
+    <section id="landing-screen" class="screen active">
+      <div class="card landing-card">
+        <h1>The Sound Garden</h1>
+        <p class="subtitle">An Audio-Driven Ecosystem</p>
+        <button id="start-btn" class="primary-btn" type="button">Start Garden</button>
+        <p id="landing-status" class="small-text">Microphone access is needed to grow your garden.</p>
+      </div>
+    </section>
+
+    <!-- Main Garden Screen -->
+    <section id="garden-screen" class="screen hidden">
+      <header class="top-bar">
+        <div>
+          <h2>Garden</h2>
+          <p id="mic-status" class="small-text">Microphone idle</p>
+        </div>
+        <button id="atlas-toggle-btn" class="secondary-btn" type="button">Botanical Atlas</button>
+      </header>
+
+      <div id="garden" class="garden">
+        <div class="sky-layer"></div>
+        <div class="ground-layer"></div>
+        <div class="decor decor-tree tree-left" aria-hidden="true">&#127795;</div>
+        <div class="decor decor-tree tree-right" aria-hidden="true">&#127794;</div>
+        <div class="decor decor-bush bush-left" aria-hidden="true">&#127807;</div>
+        <div id="plant-layer" class="plant-layer"></div>
+
+        <div class="volume-readout">
+          <span>Volume</span>
+          <div class="meter-track">
+            <div id="meter-fill" class="meter-fill"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Plant Info Panel -->
+    <aside id="plant-info-panel" class="panel hidden" aria-live="polite">
+      <div class="panel-header">
+        <h3>Plant Info</h3>
+        <button id="close-info-btn" class="icon-btn" type="button" aria-label="Close plant info">x</button>
+      </div>
+      <div id="plant-info-content" class="panel-content">
+        <p>Click a plant to inspect it.</p>
+      </div>
+    </aside>
+
+    <!-- Botanical Atlas -->
+    <aside id="atlas-panel" class="panel atlas-panel hidden" aria-live="polite">
+      <div class="panel-header">
+        <h3>Botanical Atlas</h3>
+        <button id="close-atlas-btn" class="icon-btn" type="button" aria-label="Close atlas">x</button>
+      </div>
+      <div class="panel-content">
+        <p class="small-text">Discovered plant types:</p>
+        <ul id="atlas-list" class="atlas-list">
+          <li class="empty-state">No plants discovered yet.</li>
+        </ul>
+      </div>
+    </aside>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
