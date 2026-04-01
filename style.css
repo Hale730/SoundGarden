@@ -46,16 +46,29 @@ body {
 .menu-backdrop {
   position: absolute;
   inset: -12%;
-  background:
-    radial-gradient(128% 96% at 50% 104%, rgba(27, 49, 80, 0.2) 0%, rgba(7, 17, 31, 0) 68%),
-    radial-gradient(120% 90% at 14% 10%, rgba(20, 38, 58, 0.26) 0%, rgba(13, 27, 42, 0) 62%),
-    linear-gradient(180deg, #03060c 0%, #07111f 36%, #0d1b2a 100%);
+  background: #000;
+}
+
+.menu-flower-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.menu-flower-canvas {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0.78;
+  will-change: transform;
+  filter: saturate(1.04) brightness(0.93);
 }
 
 .menu-content {
   position: relative;
-  z-index: 1;
-  width: min(650px, 90vw);
+  z-index: 2;
+  width: min(620px, 90vw);
   text-align: center;
   padding: 32px 24px;
 }
@@ -80,7 +93,7 @@ h1 {
 .menu-subtitle {
   margin: 16px auto 28px;
   width: min(560px, 100%);
-  color: rgba(204, 223, 247, 0.74);
+  color: rgba(204, 223, 247, 0.76);
   line-height: 1.55;
   font-size: 0.98rem;
 }
@@ -111,11 +124,19 @@ h1 {
   opacity: 0.65;
 }
 
+.menu-instruction {
+  margin: 11px 0 0;
+  font-size: 0.72rem;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: rgba(191, 216, 243, 0.66);
+}
+
 .menu-status {
-  margin: 14px 0 0;
+  margin: 10px 0 0;
   min-height: 18px;
-  font-size: 0.8rem;
-  color: rgba(191, 212, 240, 0.78);
+  font-size: 0.76rem;
+  color: rgba(180, 203, 232, 0.7);
 }
 
 .screen--experience {
@@ -132,10 +153,10 @@ h1 {
 .bg-layer--night {
   z-index: 0;
   background:
-    radial-gradient(142% 110% at 14% 10%, rgba(27, 49, 80, 0.4) 0%, rgba(7, 17, 31, 0) 56%),
-    radial-gradient(130% 112% at 84% 12%, rgba(20, 38, 58, 0.38) 0%, rgba(13, 27, 42, 0) 58%),
-    radial-gradient(110% 78% at 50% 105%, rgba(27, 49, 80, 0.28) 0%, rgba(7, 17, 31, 0) 64%),
-    linear-gradient(180deg, #07111f 0%, #0d1b2a 34%, #14263a 68%, #1b3150 100%);
+    radial-gradient(146% 114% at 14% 8%, rgba(20, 37, 62, 0.28) 0%, rgba(4, 10, 19, 0) 56%),
+    radial-gradient(136% 114% at 84% 10%, rgba(16, 31, 49, 0.25) 0%, rgba(4, 10, 19, 0) 58%),
+    radial-gradient(114% 80% at 50% 106%, rgba(15, 29, 48, 0.2) 0%, rgba(4, 10, 19, 0) 64%),
+    linear-gradient(180deg, #010307 0%, #030814 34%, #061022 68%, #0a1731 100%);
 }
 
 /* Warm dawn layer that emerges from the bottom and is driven by audio. */
@@ -154,6 +175,66 @@ h1 {
     radial-gradient(136% 86% at 50% 118%, rgba(244, 211, 94, 0.72) 0%, rgba(242, 166, 90, 0.54) 24%, rgba(231, 111, 81, 0.38) 44%, rgba(216, 140, 154, 0.24) 58%, rgba(216, 140, 154, 0) 78%),
     linear-gradient(0deg, rgba(247, 197, 159, 0.34) 0%, rgba(242, 166, 90, 0.22) 18%, rgba(231, 111, 81, 0.16) 33%, rgba(216, 140, 154, 0.12) 45%, rgba(216, 140, 154, 0) 66%);
   transition: opacity 0.14s linear, transform 0.14s linear, filter 0.14s linear;
+}
+
+.relaxation-text-layer {
+  --relax-text-opacity: 0;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: var(--relax-text-opacity);
+  transition: opacity 1s ease;
+}
+
+.relax-word {
+  position: absolute;
+  right: -44vw;
+  margin: 0;
+  padding: 0;
+  font-family: "Bodoni MT", "Didot", "Palatino Linotype", serif;
+  font-weight: 500;
+  letter-spacing: 0.042em;
+  font-size: clamp(7rem, 20vw, 20rem);
+  line-height: 0.84;
+  color: rgba(255, 215, 176, 0.26);
+  white-space: nowrap;
+  text-transform: lowercase;
+  animation: relax-word-drift 62s linear infinite;
+  filter: blur(0.9px);
+}
+
+.relax-word--1 {
+  top: 2%;
+  animation-duration: 68s;
+  animation-delay: -14s;
+}
+
+.relax-word--2 {
+  top: 20%;
+  animation-duration: 61s;
+  animation-delay: -39s;
+  color: rgba(255, 198, 153, 0.22);
+}
+
+.relax-word--3 {
+  top: 40%;
+  animation-duration: 74s;
+  animation-delay: -24s;
+}
+
+.relax-word--4 {
+  top: 60%;
+  animation-duration: 65s;
+  animation-delay: -51s;
+  color: rgba(255, 186, 145, 0.215);
+}
+
+.relax-word--5 {
+  top: 79%;
+  animation-duration: 71s;
+  animation-delay: -33s;
 }
 
 #visual-canvas {
@@ -178,27 +259,42 @@ h1 {
 .idle-tooltip {
   position: absolute;
   left: 50%;
-  bottom: 20px;
+  top: 52%;
   z-index: 6;
-  padding: 7px 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(150, 183, 218, 0.26);
-  background: rgba(8, 17, 30, 0.36);
-  color: rgba(220, 233, 249, 0.78);
-  font-size: 0.72rem;
-  letter-spacing: 0.7px;
-  transform: translateX(-50%) translateY(8px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: rgba(255, 224, 196, 0.84);
+  font-family: "Bodoni MT", "Didot", "Palatino Linotype", serif;
+  font-size: clamp(1.05rem, 2.1vw, 1.8rem);
+  letter-spacing: 0.058em;
+  text-align: center;
+  transform: translate(-50%, -50%) scale(0.986);
   opacity: 0;
   pointer-events: none;
   user-select: none;
   white-space: nowrap;
-  backdrop-filter: blur(4px);
-  transition: opacity 0.32s ease, transform 0.32s ease;
+  text-shadow:
+    0 0 18px rgba(242, 181, 129, 0.28),
+    0 0 36px rgba(215, 126, 137, 0.16);
+  transition: opacity 0.35s ease, transform 0.5s ease;
 }
 
 .idle-tooltip.is-visible {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
+  opacity: 0.72;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.idle-tooltip.is-max-cue {
+  opacity: 0.92;
+  letter-spacing: 0.082em;
+  font-size: clamp(1.25rem, 3vw, 2.5rem);
+  color: rgba(255, 229, 199, 0.97);
+  text-shadow:
+    0 0 26px rgba(246, 183, 125, 0.38),
+    0 0 52px rgba(221, 121, 130, 0.24);
 }
 
 .bloom-sequence-canvas {
@@ -216,23 +312,39 @@ h1 {
 
 .experience-hud {
   position: absolute;
-  left: 16px;
+  left: 0;
   top: 0;
   bottom: 0;
   z-index: 5;
   display: block;
   pointer-events: none;
-  width: 60px;
-  padding: 0;
+  isolation: isolate;
+  width: 86px;
+  padding-left: 16px;
   background: none;
   border: 0;
   backdrop-filter: none;
 }
 
-.mic-line {
+.experience-hud::before {
+  content: "";
   position: absolute;
   left: 0;
+  top: 0;
   bottom: 0;
+  width: 100%;
+  background: linear-gradient(90deg, rgba(1, 4, 10, 0.74) 0%, rgba(4, 10, 18, 0.58) 62%, rgba(4, 10, 18, 0) 100%);
+}
+
+.experience-hud > * {
+  position: relative;
+  z-index: 1;
+}
+
+.mic-line {
+  position: absolute;
+  left: 4px;
+  bottom: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -242,8 +354,8 @@ h1 {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: rgba(107, 219, 156, 0.72);
-  box-shadow: 0 0 10px rgba(107, 219, 156, 0.42);
+  background: rgba(145, 176, 225, 0.72);
+  box-shadow: 0 0 10px rgba(133, 171, 227, 0.42);
   transform-origin: center center;
 }
 
@@ -251,7 +363,7 @@ h1 {
   font-size: 0.58rem;
   letter-spacing: 1.3px;
   text-transform: uppercase;
-  color: rgba(210, 233, 220, 0.62);
+  color: rgba(210, 224, 243, 0.62);
 }
 
 /* Organic side-vine audio indicator: thin stem + staggered leaves (not a bar fill). */
@@ -261,7 +373,7 @@ h1 {
   --vine-glow: 0.12;
   --vine-growth: 0;
   position: absolute;
-  left: 0;
+  left: 8px;
   top: 0;
   bottom: 0;
   width: 56px;
@@ -355,6 +467,16 @@ h1 {
   background: radial-gradient(circle, rgba(118, 188, 136, calc(0.06 + (var(--vine-growth) * 0.14))), transparent 72%);
 }
 
+@keyframes relax-word-drift {
+  from {
+    transform: translateX(0);
+  }
+
+  to {
+    transform: translateX(-176vw);
+  }
+}
+
 @media (max-width: 680px) {
   .menu-content {
     padding: 24px 14px;
@@ -368,20 +490,26 @@ h1 {
     font-size: 0.92rem;
   }
 
-  .idle-tooltip {
-    bottom: 16px;
+  .menu-instruction {
     font-size: 0.68rem;
   }
 
+  .idle-tooltip {
+    top: 54%;
+    font-size: 0.96rem;
+  }
+
   .experience-hud {
-    left: 10px;
+    left: 0;
     top: 0;
     bottom: 0;
-    width: 54px;
+    width: 72px;
+    padding-left: 10px;
   }
 
   .vine-meter {
     width: 50px;
+    left: 5px;
     bottom: 0;
   }
 

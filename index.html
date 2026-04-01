@@ -3,20 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sound Garden</title>
+  <title>The Sound Garden</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="app">
     <section id="menu-screen" class="screen screen--menu" aria-label="Entry menu">
       <div class="menu-backdrop" aria-hidden="true"></div>
+      <div id="menu-flower-layer" class="menu-flower-layer" aria-hidden="true"></div>
       <div class="menu-content">
         <p class="menu-kicker">Audio-Driven Visual Experience</p>
-        <h1>Sound Garden</h1>
+        <h1>The Sound Garden</h1>
         <p class="menu-subtitle">
-          An experience where your voice transforms the dark into vibrant visuals.
+          The space where you use your voice to reach ultimate serenity.
         </p>
         <button id="enter-btn" class="enter-btn" type="button">Enter</button>
+        <p class="menu-instruction">Make a sound to begin</p>
         <p id="menu-status" class="menu-status" aria-live="polite">Use speakers or headphones. Microphone required.</p>
       </div>
     </section>
@@ -24,6 +26,13 @@
     <section id="experience-screen" class="screen screen--experience hidden" aria-label="Audio visual experience">
       <div id="bg-night" class="bg-layer bg-layer--night" aria-hidden="true"></div>
       <div id="bg-sunrise" class="bg-layer bg-layer--sunrise" aria-hidden="true"></div>
+      <div id="relaxation-text-layer" class="relaxation-text-layer" aria-hidden="true">
+        <span class="relax-word relax-word--1">relax</span>
+        <span class="relax-word relax-word--2">breathe</span>
+        <span class="relax-word relax-word--3">soften</span>
+        <span class="relax-word relax-word--4">stillness</span>
+        <span class="relax-word relax-word--5">release</span>
+      </div>
       <canvas id="visual-canvas" aria-label="Audio reactive abstract visuals"></canvas>
 
       <div id="bloom-layer" class="bloom-layer" aria-hidden="true"></div>
@@ -32,7 +41,7 @@
       <div class="experience-hud" aria-hidden="true">
         <div class="mic-line">
           <span id="mic-dot" class="mic-dot"></span>
-          <span id="mic-label" class="mic-label">Microphone idle</span>
+          <span id="mic-label" class="mic-label">Microphone</span>
         </div>
         <div id="vine-meter" class="vine-meter">
           <div id="vine-stem" class="vine-stem"></div>

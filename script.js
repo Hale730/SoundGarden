@@ -12,6 +12,7 @@ const menuScreen = document.getElementById("menu-screen");
 const experienceScreen = document.getElementById("experience-screen");
 const enterBtn = document.getElementById("enter-btn");
 const menuStatus = document.getElementById("menu-status");
+const menuFlowerLayer = document.getElementById("menu-flower-layer");
 const bgNight = document.getElementById("bg-night");
 const bgSunrise = document.getElementById("bg-sunrise");
 
@@ -20,6 +21,7 @@ const visualCtx = visualCanvas ? visualCanvas.getContext("2d", { alpha: true }) 
 
 const bloomLayer = document.getElementById("bloom-layer");
 const idleTooltip = document.getElementById("idle-tooltip");
+const relaxationTextLayer = document.getElementById("relaxation-text-layer");
 
 const vineMeter = document.getElementById("vine-meter");
 const vineStem = document.getElementById("vine-stem");
@@ -114,12 +116,49 @@ const SEQUENCE_CONFIGS = [
 const audioConfig = {
   gainMultiplier: 1.9,
   threshold: 0.015,
-  analyserSmoothing: 0.45,
-  forwardRate: 0.32,
-  reverseRate: 0.09
+  analyserSmoothing: 0.45
 };
 
 const IDLE_TOOLTIP_DELAY_SEC = 10;
+const RELAX_BUILD_TRIGGER_SEC = 10;
+const RELAX_HOLD_SEC = 15;
+const RELAX_STATES = Object.freeze({
+  BASE: "BASE",
+  BUILDING: "BUILDING",
+  MAX: "MAX_RELAXATION"
+});
+const IDLE_GUIDANCE_LINE = "Use your voice to bring it to life.";
+const BUILD_GUIDANCE_LINES = [
+  "hold your voice...",
+  "stay with the sound",
+  "let it build"
+];
+const BUILD_GUIDANCE_TRIGGER_SEC = 0.22;
+const BUILD_GUIDANCE_VISIBLE_SEC = 3.2;
+const MAX_RELAX_CUE_LINE = "You've arrived";
+const MAX_RELAX_CUE_VISIBLE_SEC = 2.2;
+const MAX_RELAX_FLASH_DECAY_PER_SEC = 0.78;
+
+const MENU_FLOWER_SOURCES = [
+  "assets/blooms/Blue Rose Sequence/BlueRose191.png",
+  "assets/blooms/Yellow Rose Sequence/YellowRose191.png",
+  "assets/blooms/Daisy Sequence/daisy120.png",
+  "assets/blooms/Mystic Rose Sequence/mystic_rose120.png"
+];
+
+const MENU_FLOWER_EDGE_CONFIG = Object.freeze({
+  horizontalSpacingPx: 280,
+  verticalSpacingPx: 340,
+  widthMinPx: 150,
+  widthMaxPx: 220,
+  verticalHeightMinPx: 170,
+  verticalHeightMaxPx: 250,
+  horizontalStartT: 0.05,
+  horizontalEndT: 0.95,
+  verticalStartT: 0.12,
+  verticalEndT: 0.88,
+  edgeInsetPx: 0
+});
 
 const audioState = {
   audioContext: null,
@@ -164,7 +203,8 @@ const visualState = {
   particles: [],
   streaks: [],
   bursts: [],
-  lastVolume: 0
+  lastVolume: 0,
+  maxCueFlash: 0
 };
 
 const vineState = {
@@ -181,9 +221,33 @@ const vineState = {
   })
 };
 
-const idleHintState = {
+const guidanceState = {
   silenceSec: 0,
-  isVisible: false
+  isVisible: false,
+  holdSec: 0,
+  buildCueLocked: false,
+  buildCueIndex: 0,
+  maxCueSec: 0,
+  maxCueActive: false
+};
+
+const relaxationState = {
+  mode: RELAX_STATES.BASE,
+  sustainedAudioSec: 0,
+  holdRemainingSec: 0,
+  visualMix: 0,
+  textMix: 0
+};
+
+const menuFlowerState = {
+  loadingPromise: null,
+  keyedFrames: [],
+  orientedFrames: {
+    bottom: [],
+    top: [],
+    left: [],
+    right: []
+  }
 };
 
 let isExperienceRunning = false;
@@ -191,6 +255,7 @@ let isExperienceRunning = false;
 enterBtn.addEventListener("click", startExperience);
 window.addEventListener("resize", handleResize);
 
+initializeMenuFlowers();
 handleResize();
 
 async function startExperience() {
@@ -229,11 +294,25 @@ async function startExperience() {
   experienceScreen.classList.remove("hidden");
 
   isExperienceRunning = true;
-  micLabel.textContent = "Listening";
-  idleHintState.silenceSec = 0;
-  idleHintState.isVisible = false;
+  micLabel.textContent = "Microphone";
+  guidanceState.silenceSec = 0;
+  guidanceState.isVisible = false;
+  guidanceState.holdSec = 0;
+  guidanceState.buildCueLocked = false;
+  guidanceState.maxCueSec = 0;
+  guidanceState.maxCueActive = false;
+  relaxationState.mode = RELAX_STATES.BASE;
+  relaxationState.sustainedAudioSec = 0;
+  relaxationState.holdRemainingSec = 0;
+  relaxationState.visualMix = 0;
+  relaxationState.textMix = 0;
   if (idleTooltip) {
+    idleTooltip.textContent = IDLE_GUIDANCE_LINE;
     idleTooltip.classList.remove("is-visible");
+    idleTooltip.classList.remove("is-max-cue");
+  }
+  if (relaxationTextLayer) {
+    relaxationTextLayer.style.setProperty("--relax-text-opacity", "0");
   }
   kickoffLazyFrameWarmup();
   requestAnimationFrame(frameLoop);
@@ -414,6 +493,244 @@ function createBlackKeyedFrame(image) {
 
   frameCtx.putImageData(frameData, 0, 0);
   return frameCanvas;
+}
+
+function trimTransparentCanvas(sourceCanvas, alphaThreshold = 6) {
+  const sourceCtx = sourceCanvas.getContext("2d", { willReadFrequently: true });
+  if (!sourceCtx) {
+    return sourceCanvas;
+  }
+
+  const width = sourceCanvas.width;
+  const height = sourceCanvas.height;
+  const pixels = sourceCtx.getImageData(0, 0, width, height).data;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const alpha = pixels[((y * width) + x) * 4 + 3];
+      if (alpha <= alphaThreshold) {
+        continue;
+      }
+
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+
+  // Keep original frame if everything is transparent or already tight.
+  if (maxX < minX || maxY < minY) {
+    return sourceCanvas;
+  }
+  if (minX === 0 && minY === 0 && maxX === width - 1 && maxY === height - 1) {
+    return sourceCanvas;
+  }
+
+  const trimWidth = (maxX - minX) + 1;
+  const trimHeight = (maxY - minY) + 1;
+  const trimmedCanvas = document.createElement("canvas");
+  trimmedCanvas.width = trimWidth;
+  trimmedCanvas.height = trimHeight;
+
+  const trimmedCtx = trimmedCanvas.getContext("2d", { alpha: true });
+  if (!trimmedCtx) {
+    return sourceCanvas;
+  }
+  trimmedCtx.clearRect(0, 0, trimWidth, trimHeight);
+  trimmedCtx.drawImage(
+    sourceCanvas,
+    minX,
+    minY,
+    trimWidth,
+    trimHeight,
+    0,
+    0,
+    trimWidth,
+    trimHeight
+  );
+
+  return trimmedCanvas;
+}
+
+function rotateCanvas(sourceCanvas, degrees) {
+  const radians = (degrees * Math.PI) / 180;
+  const absCos = Math.abs(Math.cos(radians));
+  const absSin = Math.abs(Math.sin(radians));
+  const sourceWidth = sourceCanvas.width;
+  const sourceHeight = sourceCanvas.height;
+
+  const outputWidth = Math.max(1, Math.ceil((sourceWidth * absCos) + (sourceHeight * absSin)));
+  const outputHeight = Math.max(1, Math.ceil((sourceWidth * absSin) + (sourceHeight * absCos)));
+
+  const rotatedCanvas = document.createElement("canvas");
+  rotatedCanvas.width = outputWidth;
+  rotatedCanvas.height = outputHeight;
+
+  const rotatedCtx = rotatedCanvas.getContext("2d", { alpha: true });
+  if (!rotatedCtx) {
+    return sourceCanvas;
+  }
+
+  rotatedCtx.clearRect(0, 0, outputWidth, outputHeight);
+  rotatedCtx.translate(outputWidth / 2, outputHeight / 2);
+  rotatedCtx.rotate(radians);
+  rotatedCtx.drawImage(sourceCanvas, -sourceWidth / 2, -sourceHeight / 2);
+
+  return rotatedCanvas;
+}
+
+function initializeMenuFlowers() {
+  if (!menuFlowerLayer || menuFlowerState.loadingPromise) {
+    return;
+  }
+
+  menuFlowerState.loadingPromise = Promise.all(
+    MENU_FLOWER_SOURCES.map((src) => {
+      return loadImageFrame(src)
+        .then((image) => createBlackKeyedFrame(image))
+        .catch(() => null);
+    })
+  ).then((frames) => {
+    menuFlowerState.keyedFrames = frames
+      .filter(Boolean)
+      .map((frame) => trimTransparentCanvas(frame));
+
+    menuFlowerState.orientedFrames.bottom = menuFlowerState.keyedFrames;
+    menuFlowerState.orientedFrames.top = menuFlowerState.keyedFrames.map((frame) => {
+      return trimTransparentCanvas(rotateCanvas(frame, 180));
+    });
+    menuFlowerState.orientedFrames.left = menuFlowerState.keyedFrames.map((frame) => {
+      return trimTransparentCanvas(rotateCanvas(frame, 90));
+    });
+    menuFlowerState.orientedFrames.right = menuFlowerState.keyedFrames.map((frame) => {
+      return trimTransparentCanvas(rotateCanvas(frame, -90));
+    });
+
+    layoutMenuFlowers();
+  });
+}
+
+function layoutMenuFlowers() {
+  if (!menuFlowerLayer) {
+    return;
+  }
+
+  menuFlowerLayer.innerHTML = "";
+
+  if (menuFlowerState.keyedFrames.length === 0) {
+    return;
+  }
+
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const edgeInset = MENU_FLOWER_EDGE_CONFIG.edgeInsetPx;
+
+  const horizontalCount = Math.max(
+    5,
+    Math.ceil(viewportWidth / MENU_FLOWER_EDGE_CONFIG.horizontalSpacingPx) + 1
+  );
+  const verticalCount = Math.max(
+    3,
+    Math.ceil(viewportHeight / MENU_FLOWER_EDGE_CONFIG.verticalSpacingPx) + 1
+  );
+
+  const placeEdgeFlowers = (edge, count, edgeSeed) => {
+    const pool = menuFlowerState.orientedFrames[edge];
+    if (!pool || pool.length === 0) {
+      return;
+    }
+
+    const verticalEdge = edge === "left" || edge === "right";
+    const startT = verticalEdge
+      ? MENU_FLOWER_EDGE_CONFIG.verticalStartT
+      : MENU_FLOWER_EDGE_CONFIG.horizontalStartT;
+    const endT = verticalEdge
+      ? MENU_FLOWER_EDGE_CONFIG.verticalEndT
+      : MENU_FLOWER_EDGE_CONFIG.horizontalEndT;
+    const spanPx = verticalEdge
+      ? (viewportHeight * (endT - startT))
+      : (viewportWidth * (endT - startT));
+    const stepPx = count <= 1 ? spanPx : (spanPx / (count - 1));
+
+    for (let i = 0; i < count; i += 1) {
+      const baseT = count <= 1 ? 0.5 : (i / (count - 1));
+      const t = lerp(startT, endT, baseT);
+      const source = pool[(i + edgeSeed) % pool.length];
+      if (!source) {
+        continue;
+      }
+
+      const seed = Math.abs(Math.sin((i + 1) * (edgeSeed + 1) * 12.9898));
+      const ratio = source.height / source.width;
+      let flowerWidth = MENU_FLOWER_EDGE_CONFIG.widthMinPx + (
+        (MENU_FLOWER_EDGE_CONFIG.widthMaxPx - MENU_FLOWER_EDGE_CONFIG.widthMinPx) * seed
+      );
+      let flowerHeight = flowerWidth * ratio;
+
+      if (verticalEdge) {
+        const targetHeight = MENU_FLOWER_EDGE_CONFIG.verticalHeightMinPx + (
+          (MENU_FLOWER_EDGE_CONFIG.verticalHeightMaxPx - MENU_FLOWER_EDGE_CONFIG.verticalHeightMinPx) * seed
+        );
+        const cappedHeight = Math.min(targetHeight, stepPx * 0.88);
+        flowerHeight = Math.max(120, cappedHeight);
+        flowerWidth = flowerHeight / Math.max(0.001, ratio);
+      } else {
+        const cappedWidth = Math.min(flowerWidth, stepPx * 0.9);
+        flowerWidth = Math.max(120, cappedWidth);
+        flowerHeight = flowerWidth * ratio;
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.className = "menu-flower-canvas";
+      canvas.width = source.width;
+      canvas.height = source.height;
+
+      const ctx = canvas.getContext("2d", { alpha: true });
+      if (ctx) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+      }
+
+      canvas.style.width = `${flowerWidth.toFixed(1)}px`;
+      canvas.style.height = `${flowerHeight.toFixed(1)}px`;
+
+      if (edge === "bottom") {
+        const x = t * viewportWidth;
+        canvas.style.left = `${x.toFixed(1)}px`;
+        canvas.style.bottom = `${edgeInset.toFixed(1)}px`;
+        canvas.style.transform = "translate(-50%, 0)";
+      } else if (edge === "top") {
+        const x = t * viewportWidth;
+        canvas.style.left = `${x.toFixed(1)}px`;
+        canvas.style.top = `${edgeInset.toFixed(1)}px`;
+        canvas.style.transform = "translate(-50%, 0)";
+      } else if (edge === "left") {
+        const y = t * viewportHeight;
+        canvas.style.left = `${edgeInset.toFixed(1)}px`;
+        canvas.style.top = `${y.toFixed(1)}px`;
+        canvas.style.transform = "translate(0, -50%)";
+      } else {
+        const y = t * viewportHeight;
+        canvas.style.right = `${edgeInset.toFixed(1)}px`;
+        canvas.style.top = `${y.toFixed(1)}px`;
+        canvas.style.transform = "translate(0, -50%)";
+      }
+
+      menuFlowerLayer.appendChild(canvas);
+    }
+  };
+
+  // Line every edge with repeated flower frames.
+  placeEdgeFlowers("bottom", horizontalCount, 1);
+  placeEdgeFlowers("top", horizontalCount, 2);
+  placeEdgeFlowers("left", verticalCount, 3);
+  placeEdgeFlowers("right", verticalCount, 4);
 }
 
 function getSequenceFrameIndex(sequence, progress) {
@@ -852,6 +1169,7 @@ function initializeVisualOverlay() {
   visualState.lastVolume = 0;
   visualState.energy = 0;
   visualState.hue = 208;
+  visualState.maxCueFlash = 0;
 
   const particleCount = 22;
   for (let i = 0; i < particleCount; i += 1) {
@@ -888,6 +1206,7 @@ function kickoffLazyFrameWarmup() {
 }
 
 function handleResize() {
+  layoutMenuFlowers();
   resizeVisualCanvas();
 
   for (const instance of bloomState.instances) {
@@ -933,15 +1252,28 @@ function frameLoop(nowMs) {
   const isAudible = volume >= audioConfig.threshold;
   const volumeDelta = volume - visualState.lastVolume;
   visualState.lastVolume = volume;
+  updateRelaxationState(isAudible, deltaSec);
+  if (visualState.maxCueFlash > 0) {
+    visualState.maxCueFlash = Math.max(
+      0,
+      visualState.maxCueFlash - (deltaSec * MAX_RELAX_FLASH_DECAY_PER_SEC)
+    );
+  }
 
-  if (isAudible) {
-    bloomState.progress += audioConfig.forwardRate * deltaSec;
-    bloomState.progressVelocity = audioConfig.forwardRate;
+  const previousBloomProgress = bloomState.progress;
+  const buildProgress = clamp(relaxationState.sustainedAudioSec / RELAX_BUILD_TRIGGER_SEC, 0, 1);
+
+  if (relaxationState.mode === RELAX_STATES.MAX) {
+    // Hold full bloom for the entire locked reward window (15s), regardless of live input.
+    bloomState.progress = 1;
   } else {
-    bloomState.progress -= audioConfig.reverseRate * deltaSec;
-    bloomState.progressVelocity = -audioConfig.reverseRate;
+    // Match bloom opening to the relaxation build arc so full bloom aligns with peak arrival.
+    const targetProgress = buildProgress;
+    const followRate = isAudible ? Math.min(1, deltaSec * 1.12) : Math.min(1, deltaSec * 0.2);
+    bloomState.progress = lerp(bloomState.progress, targetProgress, followRate);
   }
   bloomState.progress = clamp(bloomState.progress, 0, 1);
+  bloomState.progressVelocity = (bloomState.progress - previousBloomProgress) / Math.max(0.0001, deltaSec);
 
   if (volumeDelta > 0.018) {
     spawnAudioBurst(volume, volumeDelta);
@@ -965,10 +1297,10 @@ function frameLoop(nowMs) {
     renderInstanceFrame(instance, sequence, nowMs, precomputedFrame);
   }
 
-  updateAtmosphere(volume, deltaSec, nowMs);
-  drawAbstractOverlay(volume, deltaSec, nowMs);
-  updateHud(volume, isAudible, deltaSec, nowMs);
-  updateIdleTooltip(isAudible, deltaSec);
+  updateAtmosphere(volume, deltaSec, nowMs, relaxationState.visualMix);
+  drawAbstractOverlay(volume, deltaSec, nowMs, relaxationState.visualMix);
+  updateHud(volume, isAudible, deltaSec, nowMs, relaxationState.visualMix);
+  updateGuidanceText(isAudible, deltaSec);
 
   requestAnimationFrame(frameLoop);
 }
@@ -983,6 +1315,67 @@ function sampleAudioVolume() {
   const boostedVolume = Math.min(rawVolume * audioConfig.gainMultiplier, 1);
   audioState.smoothedVolume = lerp(audioState.smoothedVolume, boostedVolume, 0.22);
   return audioState.smoothedVolume;
+}
+
+function updateRelaxationState(isAudible, deltaSec) {
+  const previousMode = relaxationState.mode;
+
+  if (relaxationState.mode === RELAX_STATES.MAX) {
+    // Lock MAX_RELAXATION for a fixed hold window, regardless of live audio.
+    relaxationState.holdRemainingSec = Math.max(0, relaxationState.holdRemainingSec - deltaSec);
+    if (relaxationState.holdRemainingSec <= 0.0001) {
+      relaxationState.mode = RELAX_STATES.BASE;
+      relaxationState.sustainedAudioSec = 0;
+    }
+  } else if (isAudible) {
+    relaxationState.sustainedAudioSec = Math.min(
+      RELAX_BUILD_TRIGGER_SEC,
+      relaxationState.sustainedAudioSec + deltaSec
+    );
+    relaxationState.mode = RELAX_STATES.BUILDING;
+
+    if (relaxationState.sustainedAudioSec >= RELAX_BUILD_TRIGGER_SEC) {
+      relaxationState.mode = RELAX_STATES.MAX;
+      relaxationState.holdRemainingSec = RELAX_HOLD_SEC;
+      relaxationState.sustainedAudioSec = 0;
+    }
+  } else {
+    // Softly decay build progress so short pauses feel natural.
+    relaxationState.sustainedAudioSec = Math.max(0, relaxationState.sustainedAudioSec - (deltaSec * 0.75));
+    if (relaxationState.sustainedAudioSec <= 0.001) {
+      relaxationState.mode = RELAX_STATES.BASE;
+      relaxationState.sustainedAudioSec = 0;
+    } else {
+      relaxationState.mode = RELAX_STATES.BUILDING;
+    }
+  }
+
+  const buildRatio = clamp(relaxationState.sustainedAudioSec / RELAX_BUILD_TRIGGER_SEC, 0, 1);
+  let targetVisualMix = 0;
+  if (relaxationState.mode === RELAX_STATES.MAX) {
+    targetVisualMix = 1;
+  } else if (relaxationState.mode === RELAX_STATES.BUILDING) {
+    targetVisualMix = buildRatio * 0.42;
+  }
+
+  const visualLerpRate = relaxationState.mode === RELAX_STATES.MAX ? 0.9 : 0.5;
+  relaxationState.visualMix = lerp(
+    relaxationState.visualMix,
+    targetVisualMix,
+    Math.min(1, deltaSec * visualLerpRate)
+  );
+
+  const targetTextMix = relaxationState.mode === RELAX_STATES.MAX ? 0.46 : 0;
+  relaxationState.textMix = lerp(relaxationState.textMix, targetTextMix, Math.min(1, deltaSec * 0.9));
+  if (relaxationTextLayer) {
+    relaxationTextLayer.style.setProperty("--relax-text-opacity", relaxationState.textMix.toFixed(3));
+  }
+
+  if (previousMode !== RELAX_STATES.MAX && relaxationState.mode === RELAX_STATES.MAX) {
+    guidanceState.maxCueActive = true;
+    guidanceState.maxCueSec = MAX_RELAX_CUE_VISIBLE_SEC;
+    visualState.maxCueFlash = 1;
+  }
 }
 
 function renderInstanceFrame(instance, sequence, nowMs, precomputedFrame = null) {
@@ -1026,35 +1419,72 @@ function layoutInstanceCanvas(instance, referenceFrame) {
   instance.canvas.style.height = `${Math.max(100, displayHeight)}px`;
 }
 
-function updateAtmosphere(volume, deltaSec, nowMs) {
+function updateAtmosphere(volume, deltaSec, nowMs, relaxMix = 0) {
+  const relaxationMix = clamp(relaxMix, 0, 1);
+  const buildProgress = clamp(relaxationState.sustainedAudioSec / RELAX_BUILD_TRIGGER_SEC, 0, 1);
   const activeAmount = clamp((volume - (audioConfig.threshold * 0.58)) / 0.19, 0, 1);
-  const riseRate = 1.08 * deltaSec;
-  const fallRate = 0.4 * deltaSec;
+  const targetDawn = clamp(
+    (activeAmount * 0.58) + (buildProgress * 0.34) + (relaxationMix * 0.94),
+    0,
+    1.25
+  );
+  const riseRate = 1.06 * deltaSec;
+  const fallRate = 0.38 * deltaSec;
 
-  if (activeAmount > visualState.blueLift) {
-    visualState.blueLift = lerp(visualState.blueLift, activeAmount, riseRate);
+  if (targetDawn > visualState.blueLift) {
+    visualState.blueLift = lerp(visualState.blueLift, targetDawn, riseRate);
   } else {
-    visualState.blueLift = lerp(visualState.blueLift, activeAmount, fallRate);
+    visualState.blueLift = lerp(visualState.blueLift, targetDawn, fallRate);
   }
 
-  // Keep palette shifts controlled and cinematic while staying mostly nocturnal.
-  visualState.colorPhase += (0.11 + (activeAmount * 0.52)) * deltaSec;
-  const hueWave = (Math.sin((nowMs * 0.00028) + visualState.colorPhase) * 0.5) + 0.5;
-  const targetHue = 206 + (hueWave * 40);
+  // Palette arc:
+  // base -> navy/indigo, build -> violet/magenta, max relaxation -> coral/peach/gold warmth.
+  visualState.colorPhase += (0.08 + (activeAmount * 0.44) + (buildProgress * 0.18)) * deltaSec;
+  const hueWave = (Math.sin((nowMs * 0.00024) + visualState.colorPhase) * 0.5) + 0.5;
+  const nightHue = 222 + (hueWave * 14);
+  const buildHue = 286 + (hueWave * 24); // richer violet/magenta during build
+  const rewardHue = 14 + (hueWave * 28); // warmer orange/gold at peak
+  const preRewardHue = lerp(nightHue, buildHue, clamp(buildProgress * 0.9, 0, 0.9));
+  const targetHue = lerp(preRewardHue, rewardHue, clamp(Math.pow(relaxationMix, 0.82), 0, 1));
 
   visualState.hue = lerp(visualState.hue, targetHue, 0.08 + (activeAmount * 0.08));
-  visualState.energy = activeAmount;
+  visualState.energy = clamp(
+    (activeAmount * 0.72) + (buildProgress * 0.3) + (relaxationMix * 0.72),
+    0,
+    1.45
+  );
+  if (relaxationState.mode === RELAX_STATES.MAX) {
+    visualState.energy = Math.max(visualState.energy, 1.25);
+  }
 
-  const auraLight = 6 + (activeAmount * 10);
-  const sat = 34 + (activeAmount * 26);
-  const hueA = Math.round(visualState.hue);
+  const nightAuraLight = 5.4 + (activeAmount * 7.4) + (buildProgress * 3.8);
+  const nightAuraSat = 30 + (activeAmount * 16) + (buildProgress * 16) + (relaxationMix * 18);
+  const nightAuraHue = Math.round(
+    lerp(226, 292, clamp((buildProgress * 0.88) + (relaxationMix * 0.22), 0, 1))
+  );
 
   // Night remains the base. Sunrise layer emerges from the bottom as audio sustains.
-  const sunriseLevel = visualState.blueLift;
-  const sunriseOpacity = Math.pow(sunriseLevel, 1.18) * 0.58;
-  const sunriseScale = 0.6 + (sunriseLevel * 0.7);
-  const sunriseRisePercent = 18 - (sunriseLevel * 13);
-  const sunriseBrightness = 0.68 + (sunriseLevel * 0.56);
+  const sunriseLevel = clamp(
+    (visualState.blueLift * 0.94) + (buildProgress * 0.24) + (relaxationMix * 0.94),
+    0,
+    1.45
+  );
+  const sunriseOpacity = clamp(
+    Math.pow(sunriseLevel, 1.08) * (0.44 + (relaxationMix * 0.36)),
+    0,
+    0.96
+  );
+  const sunriseScale = clamp(
+    0.58 + (sunriseLevel * 0.62) + (relaxationMix * 0.38),
+    0.58,
+    1.78
+  );
+  const sunriseRisePercent = clamp(20 - (sunriseLevel * 12.6) - (relaxationMix * 7.8), -6, 20);
+  const sunriseBrightness = clamp(
+    0.68 + (sunriseLevel * 0.62) + (relaxationMix * 0.48),
+    0.68,
+    1.92
+  );
 
   if (bgSunrise) {
     bgSunrise.style.setProperty("--sunrise-opacity", sunriseOpacity.toFixed(3));
@@ -1064,8 +1494,8 @@ function updateAtmosphere(volume, deltaSec, nowMs) {
   }
 
   if (bgNight) {
-    // Subtle cool atmospheric lift, but dark mood remains dominant.
-    bgNight.style.boxShadow = `inset 0 -170px 220px hsla(${hueA}, ${sat}%, ${auraLight}%, ${0.018 + (activeAmount * 0.072)})`;
+    // Keep the foundation dark while introducing subtle indigo/violet energy during build.
+    bgNight.style.boxShadow = `inset 0 -180px 230px hsla(${nightAuraHue}, ${nightAuraSat}%, ${nightAuraLight}%, ${0.02 + (activeAmount * 0.06) + (relaxationMix * 0.045)})`;
   }
 
   // Maintain a dark foundation in case layered elements are unavailable.
@@ -1088,22 +1518,45 @@ function spawnAudioBurst(volume, volumeDelta) {
     intensity
   });
 
-  const maxBursts = 18;
+  const maxBursts = 18 + Math.round(relaxationState.visualMix * 8);
   if (visualState.bursts.length > maxBursts) {
     visualState.bursts.splice(0, visualState.bursts.length - maxBursts);
   }
 }
 
-function drawAbstractOverlay(volume, deltaSec, nowMs) {
+function drawAbstractOverlay(volume, deltaSec, nowMs, relaxMix = 0) {
   if (!visualCtx) {
     return;
   }
+  const relaxationMix = clamp(relaxMix, 0, 1);
+  const audible = volume >= audioConfig.threshold;
+  const activeMotion = audible
+    ? clamp((volume - (audioConfig.threshold * 0.48)) / 0.22, 0, 1)
+    : 0;
+  const paletteMotion = clamp((activeMotion * 0.74) + (relaxationMix * 0.42), 0, 1);
+  const auraPulse = (((Math.sin(nowMs * 0.0032) * 0.5) + 0.5) * paletteMotion);
+  const warmHue = (visualState.hue + 8 + (Math.sin(nowMs * 0.00037) * 9) + 360) % 360;
+  const pinkHue = (336 + (Math.sin(nowMs * 0.00031) * 14) + 360) % 360;
+  const purpleHue = (286 + (Math.cos(nowMs * 0.00029) * 16) + 360) % 360;
+  const pickReactiveHue = () => {
+    const roll = Math.random();
+    if (roll < (0.36 + (paletteMotion * 0.08))) {
+      return warmHue;
+    }
+    if (roll < (0.7 + (paletteMotion * 0.12))) {
+      return pinkHue;
+    }
+    return purpleHue;
+  };
 
   visualCtx.clearRect(0, 0, visualState.width, visualState.height);
   visualCtx.globalCompositeOperation = "screen";
 
   // Layer 1: audio aura, subtle and dark-preserving.
-  const auraRadius = Math.max(120, visualState.width * (0.16 + (visualState.energy * 0.35)));
+  const auraRadius = Math.max(
+    120,
+    visualState.width * (0.16 + (visualState.energy * 0.35) + (relaxationMix * 0.08) + (auraPulse * 0.07))
+  );
   const auraX = visualState.width * (0.5 + (Math.sin(nowMs * 0.00023) * 0.08));
   const auraY = visualState.height * 0.88;
   const auraGradient = visualCtx.createRadialGradient(
@@ -1114,12 +1567,33 @@ function drawAbstractOverlay(volume, deltaSec, nowMs) {
     auraY,
     auraRadius
   );
-  auraGradient.addColorStop(0, `hsla(${Math.round((visualState.hue + 20) % 360)}, 95%, 60%, ${0.08 + (visualState.energy * 0.2)})`);
-  auraGradient.addColorStop(1, `hsla(${Math.round(visualState.hue)}, 95%, 28%, 0)`);
+  auraGradient.addColorStop(0, `hsla(${Math.round(warmHue)}, 95%, 60%, ${0.08 + (visualState.energy * 0.2) + (relaxationMix * 0.11) + (auraPulse * 0.13)})`);
+  auraGradient.addColorStop(1, `hsla(${Math.round(purpleHue)}, 95%, 28%, 0)`);
   visualCtx.fillStyle = auraGradient;
   visualCtx.beginPath();
   visualCtx.arc(auraX, auraY, auraRadius, 0, Math.PI * 2);
   visualCtx.fill();
+
+  if (activeMotion > 0.06) {
+    const secondaryRadius = auraRadius * (0.66 + (activeMotion * 0.28));
+    const secondaryGradient = visualCtx.createRadialGradient(
+      auraX,
+      auraY,
+      0,
+      auraX,
+      auraY,
+      secondaryRadius
+    );
+    secondaryGradient.addColorStop(
+      0,
+      `hsla(${Math.round(pinkHue)}, 95%, 64%, ${0.04 + (paletteMotion * 0.11)})`
+    );
+    secondaryGradient.addColorStop(1, `hsla(${Math.round(purpleHue)}, 95%, 30%, 0)`);
+    visualCtx.fillStyle = secondaryGradient;
+    visualCtx.beginPath();
+    visualCtx.arc(auraX, auraY, secondaryRadius, 0, Math.PI * 2);
+    visualCtx.fill();
+  }
 
   // Layer 2: transient bursts from audio attacks.
   for (let i = visualState.bursts.length - 1; i >= 0; i -= 1) {
@@ -1143,18 +1617,21 @@ function drawAbstractOverlay(volume, deltaSec, nowMs) {
     visualCtx.stroke();
   }
 
-  const audible = volume >= audioConfig.threshold;
-  const spawnChance = audible ? (0.1 + (volume * 0.45)) : 0.02;
+  const spawnChance = audible
+    ? (0.14 + (volume * 0.56) + (relaxationMix * 0.1))
+    : (0.02 + (relaxationMix * 0.06));
   if (Math.random() < spawnChance) {
+    const streakBoost = 1 + (activeMotion * 0.42);
+    const streakHueBase = pickReactiveHue();
     visualState.streaks.push({
       x: randomRange(0, visualState.width),
       y: randomRange(visualState.height * 0.15, visualState.height * 0.85),
-      vx: randomRange(-1.2, 1.2),
-      vy: randomRange(-0.32, 0.32),
-      life: randomRange(30, 72),
+      vx: randomRange(-1.25, 1.25) * streakBoost,
+      vy: randomRange(-0.34, 0.34) * streakBoost,
+      life: randomRange(32, 74) + (activeMotion * 14),
       maxLife: 1,
-      hue: (visualState.hue + randomRange(-42, 36) + 360) % 360,
-      thickness: randomRange(1, 2.8)
+      hue: (streakHueBase + randomRange(-16, 16) + 360) % 360,
+      thickness: randomRange(1, 2.8 + (activeMotion * 0.9))
     });
     const newest = visualState.streaks[visualState.streaks.length - 1];
     newest.maxLife = newest.life;
@@ -1164,14 +1641,17 @@ function drawAbstractOverlay(volume, deltaSec, nowMs) {
     const streak = visualState.streaks[i];
     streak.x += streak.vx * (deltaSec * 60);
     streak.y += streak.vy * (deltaSec * 60);
-    streak.life -= 1.5 * (deltaSec * 60);
+    const streakDecay = audible
+      ? (1.34 - (activeMotion * 0.16))
+      : (1.48 - (relaxationMix * 0.22));
+    streak.life -= streakDecay * (deltaSec * 60);
 
     if (streak.life <= 0) {
       visualState.streaks.splice(i, 1);
       continue;
     }
 
-    const alpha = (streak.life / streak.maxLife) * (0.22 + (volume * 0.65));
+    const alpha = (streak.life / streak.maxLife) * (0.22 + (volume * 0.65) + (relaxationMix * 0.14));
     visualCtx.strokeStyle = `hsla(${streak.hue}, 85%, 62%, ${alpha})`;
     visualCtx.lineWidth = streak.thickness;
     visualCtx.beginPath();
@@ -1180,10 +1660,11 @@ function drawAbstractOverlay(volume, deltaSec, nowMs) {
     visualCtx.stroke();
   }
 
+  const particleMotionBoost = 1 + (activeMotion * 0.68) + (relaxationMix * 0.28);
   for (const particle of visualState.particles) {
-    particle.phase += (0.015 + (volume * 0.02));
-    particle.x += particle.vx * (deltaSec * 60);
-    particle.y += particle.vy * (deltaSec * 60);
+    particle.phase += (0.015 + (volume * 0.024) + (activeMotion * 0.014));
+    particle.x += particle.vx * (deltaSec * 60) * particleMotionBoost;
+    particle.y += particle.vy * (deltaSec * 60) * particleMotionBoost;
 
     if (particle.x < -60) {
       particle.x = visualState.width + 60;
@@ -1199,8 +1680,15 @@ function drawAbstractOverlay(volume, deltaSec, nowMs) {
 
     const pulse = 0.65 + (Math.sin(nowMs * 0.001 + particle.phase) * 0.35);
     const radius = particle.radius * (0.58 + (pulse * 0.75));
-    const alpha = (0.04 + (volume * 0.26)) * pulse;
-    const hue = (visualState.hue + particle.hueShift + (Math.sin((nowMs * 0.0009) + particle.phase) * 18) + 360) % 360;
+    const alpha = (0.04 + (volume * 0.26) + (relaxationMix * 0.2) + (activeMotion * 0.09)) * pulse;
+    const hueSelector = (Math.sin((nowMs * 0.00082) + particle.phase) * 0.5) + 0.5;
+    let paletteHue = warmHue;
+    if (hueSelector < 0.34) {
+      paletteHue = purpleHue;
+    } else if (hueSelector < 0.67) {
+      paletteHue = pinkHue;
+    }
+    const hue = (paletteHue + particle.hueShift + (Math.sin((nowMs * 0.0009) + particle.phase) * 10) + 360) % 360;
 
     const gradient = visualCtx.createRadialGradient(
       particle.x,
@@ -1219,28 +1707,65 @@ function drawAbstractOverlay(volume, deltaSec, nowMs) {
     visualCtx.fill();
   }
 
+  // Short warm payoff flash when MAX_RELAXATION starts.
+  if (visualState.maxCueFlash > 0.001) {
+    const flashStrength = Math.pow(visualState.maxCueFlash, 1.18);
+    const flashRadius = Math.max(visualState.width, visualState.height) * (0.36 + ((1 - flashStrength) * 0.28));
+    const flashX = visualState.width * 0.5;
+    const flashY = visualState.height * 0.74;
+    const flashGradient = visualCtx.createRadialGradient(
+      flashX,
+      flashY,
+      0,
+      flashX,
+      flashY,
+      flashRadius
+    );
+    flashGradient.addColorStop(0, `hsla(28, 96%, 66%, ${0.06 + (flashStrength * 0.24)})`);
+    flashGradient.addColorStop(0.36, `hsla(16, 92%, 64%, ${0.04 + (flashStrength * 0.16)})`);
+    flashGradient.addColorStop(1, "hsla(12, 88%, 48%, 0)");
+    visualCtx.fillStyle = flashGradient;
+    visualCtx.beginPath();
+    visualCtx.arc(flashX, flashY, flashRadius, 0, Math.PI * 2);
+    visualCtx.fill();
+  }
+
   visualCtx.globalCompositeOperation = "source-over";
 }
 
-function updateHud(volume, isAudible, deltaSec, nowMs) {
-  const activity = clamp((volume - (audioConfig.threshold * 0.62)) / 0.2, 0, 1);
+function updateHud(volume, isAudible, deltaSec, nowMs, relaxMix = 0) {
+  const relaxationMix = clamp(relaxMix, 0, 1);
+  const relaxProgress = relaxationState.mode === RELAX_STATES.MAX
+    ? 1
+    : clamp(relaxationState.sustainedAudioSec / RELAX_BUILD_TRIGGER_SEC, 0, 1);
 
-  // Living growth behavior: sustained sound climbs gradually, silence relaxes slowly.
-  const growthAmount = isAudible ? Math.min(1, deltaSec * 0.95) : Math.min(1, deltaSec * 0.28);
-  vineState.growth = lerp(vineState.growth, activity, growthAmount);
+  // Vine maps to relaxation build progress (0..10s), not raw mic amplitude.
+  // Silence falls back gradually because sustainedAudioSec decays over time.
+  const growthBlend = relaxProgress > vineState.growth
+    ? Math.min(1, deltaSec * 1.08)
+    : Math.min(1, deltaSec * 0.34);
+  if (relaxationState.mode === RELAX_STATES.MAX) {
+    vineState.growth = 1;
+  } else {
+    vineState.growth = lerp(vineState.growth, relaxProgress, growthBlend);
+  }
+
+  const renderedGrowth = relaxationState.mode === RELAX_STATES.MAX
+    ? 1
+    : clamp(vineState.growth, 0, 1);
 
   if (vineMeter && vineStem) {
-    // Bottom-up growth: low audio keeps a short stem near the base, sustained audio extends upward.
+    // Bottom-up growth: low relaxation progress keeps a short stem, sustained voice extends upward.
     const maxStemHeightPx = Math.max(220, window.innerHeight - 6);
     const minStemHeightPx = 56;
-    const stemHeightPx = minStemHeightPx + (vineState.growth * (maxStemHeightPx - minStemHeightPx));
-    const swayDeg = Math.sin((nowMs * 0.00115) + vineState.swayPhase) * (0.8 + (vineState.growth * 2.05));
-    const stemGlow = 0.1 + (vineState.growth * 0.5);
+    const stemHeightPx = minStemHeightPx + (renderedGrowth * (maxStemHeightPx - minStemHeightPx));
+    const swayDeg = Math.sin((nowMs * 0.00115) + vineState.swayPhase) * (0.8 + (renderedGrowth * 2.05));
+    const stemGlow = 0.12 + (renderedGrowth * 0.6) + (relaxationMix * 0.1);
 
     vineMeter.style.setProperty("--vine-height", `${stemHeightPx.toFixed(1)}px`);
     vineMeter.style.setProperty("--vine-sway", `${swayDeg.toFixed(2)}deg`);
     vineMeter.style.setProperty("--vine-glow", stemGlow.toFixed(3));
-    vineMeter.style.setProperty("--vine-growth", vineState.growth.toFixed(3));
+    vineMeter.style.setProperty("--vine-growth", renderedGrowth.toFixed(3));
   }
 
   for (let i = 0; i < vineLeaves.length; i += 1) {
@@ -1252,14 +1777,14 @@ function updateHud(volume, isAudible, deltaSec, nowMs) {
 
     // Leaves react independently so they don't feel synchronized like a UI widget.
     const pulse = Math.sin((nowMs * profile.rate) + profile.phase);
-    const scale = (0.86 + (vineState.growth * 0.36 * profile.scaleBias)) + (pulse * 0.05);
-    const glow = (0.06 + (vineState.growth * 0.34 * profile.glowBias)) + (Math.abs(pulse) * 0.03);
-    const nudgePx = (pulse * (0.9 + (vineState.growth * 1.1))) + (profile.nudgeBias * 0.45);
+    const scale = (0.86 + (renderedGrowth * 0.36 * profile.scaleBias)) + (pulse * 0.05);
+    const glow = (0.06 + (renderedGrowth * 0.34 * profile.glowBias) + (relaxationMix * 0.06)) + (Math.abs(pulse) * 0.03);
+    const nudgePx = (pulse * (0.9 + (renderedGrowth * 1.1))) + (profile.nudgeBias * 0.45);
 
     leaf.style.setProperty("--leaf-scale", scale.toFixed(3));
     leaf.style.setProperty("--leaf-glow", glow.toFixed(3));
     leaf.style.setProperty("--leaf-nudge", `${nudgePx.toFixed(2)}px`);
-    leaf.style.opacity = (0.52 + (vineState.growth * 0.4)).toFixed(3);
+    leaf.style.opacity = (0.52 + (renderedGrowth * 0.4)).toFixed(3);
   }
 
   const dotScale = 1 + (volume * 1.6);
@@ -1267,37 +1792,122 @@ function updateHud(volume, isAudible, deltaSec, nowMs) {
 
   if (isAudible) {
     const activeHue = Math.round((visualState.hue + 14) % 360);
-    micDot.style.background = `hsla(${activeHue}, 95%, 70%, 0.92)`;
-    micDot.style.boxShadow = `0 0 15px hsla(${activeHue}, 95%, 65%, 0.72)`;
-    micLabel.textContent = "Audio detected";
+    micDot.style.background = `hsla(${activeHue}, 92%, 72%, 0.9)`;
+    micDot.style.boxShadow = `0 0 15px hsla(${activeHue}, 92%, 68%, 0.68)`;
+    micLabel.textContent = "Microphone";
     return;
   }
 
-  micDot.style.background = "rgba(121, 191, 149, 0.68)";
-  micDot.style.boxShadow = "0 0 10px rgba(121, 191, 149, 0.4)";
-  micLabel.textContent = "Listening";
+  micDot.style.background = "rgba(145, 176, 225, 0.68)";
+  micDot.style.boxShadow = "0 0 10px rgba(133, 171, 227, 0.38)";
+  micLabel.textContent = "Microphone";
 }
 
-function updateIdleTooltip(isAudible, deltaSec) {
+function showGuidanceText(text, holdSec = 0, variant = "default") {
   if (!idleTooltip) {
     return;
   }
 
-  // Reuse audible detection from the core loop; no separate audio analysis system.
-  if (isAudible) {
-    idleHintState.silenceSec = 0;
-    if (idleHintState.isVisible) {
-      idleHintState.isVisible = false;
-      idleTooltip.classList.remove("is-visible");
+  if (idleTooltip.textContent !== text) {
+    idleTooltip.textContent = text;
+  }
+  guidanceState.holdSec = Math.max(guidanceState.holdSec, holdSec);
+
+  if (!guidanceState.isVisible) {
+    guidanceState.isVisible = true;
+    idleTooltip.classList.add("is-visible");
+  }
+
+  if (variant === "max") {
+    idleTooltip.classList.add("is-max-cue");
+  } else {
+    idleTooltip.classList.remove("is-max-cue");
+  }
+}
+
+function hideGuidanceText() {
+  if (!idleTooltip) {
+    return;
+  }
+
+  guidanceState.isVisible = false;
+  guidanceState.holdSec = 0;
+  idleTooltip.classList.remove("is-visible");
+  idleTooltip.classList.remove("is-max-cue");
+}
+
+function updateGuidanceText(isAudible, deltaSec) {
+  if (!idleTooltip) {
+    return;
+  }
+
+  if (guidanceState.holdSec > 0) {
+    guidanceState.holdSec = Math.max(0, guidanceState.holdSec - deltaSec);
+  }
+  if (guidanceState.maxCueActive) {
+    guidanceState.maxCueSec = Math.max(0, guidanceState.maxCueSec - deltaSec);
+  }
+
+  // During reward, show a short atmospheric arrival cue, then clear text.
+  if (relaxationState.mode === RELAX_STATES.MAX) {
+    guidanceState.silenceSec = 0;
+    if (guidanceState.maxCueActive) {
+      showGuidanceText(MAX_RELAX_CUE_LINE, 0, "max");
+      if (guidanceState.maxCueSec <= 0) {
+        guidanceState.maxCueActive = false;
+        hideGuidanceText();
+      }
+    } else if (guidanceState.isVisible) {
+      hideGuidanceText();
     }
     return;
   }
 
-  // Silence timer begins at experience start and after audio drops below threshold.
-  idleHintState.silenceSec += deltaSec;
-  if (!idleHintState.isVisible && idleHintState.silenceSec >= IDLE_TOOLTIP_DELAY_SEC) {
-    idleHintState.isVisible = true;
-    idleTooltip.classList.add("is-visible");
+  if (guidanceState.maxCueActive && guidanceState.maxCueSec <= 0) {
+    guidanceState.maxCueActive = false;
+  }
+
+  // Subtle central guidance appears when sustained sound begins building.
+  if (isAudible && relaxationState.mode === RELAX_STATES.BUILDING) {
+    guidanceState.silenceSec = 0;
+
+    if (!guidanceState.buildCueLocked && relaxationState.sustainedAudioSec >= BUILD_GUIDANCE_TRIGGER_SEC) {
+      const line = BUILD_GUIDANCE_LINES[guidanceState.buildCueIndex % BUILD_GUIDANCE_LINES.length];
+      guidanceState.buildCueIndex += 1;
+      guidanceState.buildCueLocked = true;
+      showGuidanceText(line, BUILD_GUIDANCE_VISIBLE_SEC);
+      return;
+    }
+
+    if (guidanceState.holdSec <= 0 && guidanceState.isVisible) {
+      hideGuidanceText();
+    }
+    return;
+  }
+
+  if (isAudible) {
+    guidanceState.silenceSec = 0;
+    if (guidanceState.holdSec <= 0 && guidanceState.isVisible) {
+      hideGuidanceText();
+    }
+    return;
+  }
+
+  // Reset build guidance once the user has returned to quiet baseline.
+  guidanceState.silenceSec += deltaSec;
+  if (
+    relaxationState.mode === RELAX_STATES.BASE
+    && relaxationState.sustainedAudioSec <= 0.001
+    && guidanceState.silenceSec >= 0.7
+  ) {
+    guidanceState.buildCueLocked = false;
+  }
+
+  // Keep the prior idle affordance, now as centered ambient text.
+  if (guidanceState.silenceSec >= IDLE_TOOLTIP_DELAY_SEC) {
+    showGuidanceText(IDLE_GUIDANCE_LINE);
+  } else if (guidanceState.holdSec <= 0 && guidanceState.isVisible) {
+    hideGuidanceText();
   }
 }
 
